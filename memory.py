@@ -34,10 +34,16 @@ def init_db():
             description TEXT NOT NULL,
             deadline TEXT,
             status TEXT DEFAULT 'open',
+            progress TEXT,
             created_at TEXT DEFAULT CURRENT_TIMESTAMP,
             completed_at TEXT
         )
     """)
+    # Migrate existing DB: add progress column if missing
+    try:
+        conn.execute("ALTER TABLE tasks ADD COLUMN progress TEXT")
+    except Exception:
+        pass
     conn.commit()
     conn.close()
 
@@ -131,19 +137,31 @@ def add_task(description: str, deadline: str = None) -> int:
 def get_open_tasks() -> list[dict]:
     conn = sqlite3.connect(DB_PATH)
     rows = conn.execute(
-        "SELECT id, description, deadline, created_at FROM tasks WHERE status = 'open' ORDER BY id ASC"
+        "SELECT id, description, deadline, progress, created_at FROM tasks WHERE status = 'open' ORDER BY id ASC"
     ).fetchall()
     conn.close()
-    return [{"id": r[0], "description": r[1], "deadline": r[2], "created_at": r[3]} for r in rows]
+    return [{"id": r[0], "description": r[1], "deadline": r[2], "progress": r[3], "created_at": r[4]} for r in rows]
 
 
 def get_all_tasks() -> list[dict]:
     conn = sqlite3.connect(DB_PATH)
     rows = conn.execute(
-        "SELECT id, description, deadline, status, created_at FROM tasks ORDER BY id DESC LIMIT 30"
+        "SELECT id, description, deadline, status, progress, created_at FROM tasks ORDER BY id DESC LIMIT 30"
     ).fetchall()
     conn.close()
-    return [{"id": r[0], "description": r[1], "deadline": r[2], "status": r[3], "created_at": r[4]} for r in rows]
+    return [{"id": r[0], "description": r[1], "deadline": r[2], "status": r[3], "progress": r[4], "created_at": r[5]} for r in rows]
+
+
+def update_task_progress(task_id: int, progress: str) -> bool:
+    conn = sqlite3.connect(DB_PATH)
+    cur = conn.execute(
+        "UPDATE tasks SET progress = ? WHERE id = ? AND status = 'open'",
+        (progress, task_id)
+    )
+    changed = cur.rowcount > 0
+    conn.commit()
+    conn.close()
+    return changed
 
 
 def complete_task(task_id: int) -> bool:
@@ -168,7 +186,6 @@ def delete_task(task_id: int) -> bool:
 
 
 def complete_task_by_description(keyword: str) -> list[int]:
-    """Mark done any open tasks whose description contains the keyword. Returns list of completed IDs."""
     conn = sqlite3.connect(DB_PATH)
     rows = conn.execute(
         "SELECT id FROM tasks WHERE status = 'open' AND LOWER(description) LIKE ?",
@@ -183,3 +200,21 @@ def complete_task_by_description(keyword: str) -> list[int]:
         conn.commit()
     conn.close()
     return ids
+
+
+# --- Google Calendar tokens ---
+
+def save_google_token(token_json: str):
+    set_setting("google_token", token_json)
+
+
+def get_google_token() -> str | None:
+    return get_setting("google_token")
+
+
+def save_google_bot_calendar_id(calendar_id: str):
+    set_setting("google_bot_calendar_id", calendar_id)
+
+
+def get_google_bot_calendar_id() -> str | None:
+    return get_setting("google_bot_calendar_id")

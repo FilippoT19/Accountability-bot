@@ -28,7 +28,13 @@ async def cmd_start(update: Update, context: ContextTypes.DEFAULT_TYPE):
         "/deltask <id> — delete a task\n"
         "/checkin — trigger a check-in now\n"
         "/clear — wipe conversation history\n"
-        "/id — your chat ID"
+        "/id — your chat ID\n\n"
+        "Google Calendar:\n"
+        "/connectcalendar — connect your Google Calendar\n"
+        "/setupcalendar — create the bot's dedicated calendar\n"
+        "/calendar — see today's events\n"
+        "/addevent <title> | <date> | <time> — add event to bot calendar\n"
+        "/delevent <event_id> — delete event from bot calendar"
     )
 
 
@@ -69,7 +75,8 @@ async def cmd_tasks(update: Update, context: ContextTypes.DEFAULT_TYPE):
     lines = []
     for t in tasks:
         deadline = f" — *{t['deadline']}*" if t.get("deadline") else ""
-        lines.append(f"#{t['id']} {t['description']}{deadline}")
+        progress = f" `{t['progress']}`" if t.get("progress") else ""
+        lines.append(f"#{t['id']} {t['description']}{deadline}{progress}")
     await update.message.reply_text("*Open tasks:*\n" + "\n".join(lines), parse_mode="Markdown")
 
 
@@ -138,6 +145,144 @@ async def cmd_id(update: Update, context: ContextTypes.DEFAULT_TYPE):
     )
 
 
+# --- Google Calendar commands ---
+
+async def cmd_connect_calendar(update: Update, context: ContextTypes.DEFAULT_TYPE):
+    from config import GOOGLE_CLIENT_ID, GOOGLE_CLIENT_SECRET
+    if not GOOGLE_CLIENT_ID or not GOOGLE_CLIENT_SECRET:
+        await update.message.reply_text(
+            "Google credentials not configured. Add GOOGLE_CLIENT_ID and GOOGLE_CLIENT_SECRET to Railway Variables."
+        )
+        return
+    try:
+        from google_calendar import get_auth_url
+        url = get_auth_url()
+        await update.message.reply_text(
+            "Open this URL in your browser and authorise access:\n\n"
+            f"{url}\n\n"
+            "After authorising, you'll be redirected to a page that won't load. "
+            "Copy the full URL from your browser's address bar and send it here as:\n"
+            "/authcalendar <paste the full URL>"
+        )
+    except Exception as e:
+        await update.message.reply_text(f"Error: {e}")
+
+
+async def cmd_auth_calendar(update: Update, context: ContextTypes.DEFAULT_TYPE):
+    if not context.args:
+        await update.message.reply_text("Usage: /authcalendar <code or full redirect URL>")
+        return
+    code_or_url = " ".join(context.args)
+    try:
+        from google_calendar import exchange_code
+        success = exchange_code(code_or_url)
+        if success:
+            await update.message.reply_text(
+                "Google Calendar connected.\n\n"
+                "Now run /setupcalendar to create the bot's dedicated calendar."
+            )
+        else:
+            await update.message.reply_text(
+                "Failed to exchange code. Try /connectcalendar again — the code expires quickly."
+            )
+    except Exception as e:
+        await update.message.reply_text(f"Error: {e}")
+
+
+async def cmd_setup_calendar(update: Update, context: ContextTypes.DEFAULT_TYPE):
+    try:
+        from google_calendar import setup_bot_calendar, is_connected
+        if not is_connected():
+            await update.message.reply_text("Not connected. Run /connectcalendar first.")
+            return
+        cal_id = setup_bot_calendar()
+        await update.message.reply_text(
+            "Bot calendar ready. I'll create events there and can read all your other calendars.\n"
+            "I will never delete events from your personal calendars."
+        )
+    except Exception as e:
+        await update.message.reply_text(f"Error: {e}")
+
+
+async def cmd_calendar(update: Update, context: ContextTypes.DEFAULT_TYPE):
+    try:
+        from google_calendar import is_connected, get_todays_events, format_events_for_display
+        if not is_connected():
+            await update.message.reply_text("Not connected. Run /connectcalendar first.")
+            return
+        await context.bot.send_chat_action(chat_id=update.effective_chat.id, action="typing")
+        events = get_todays_events()
+        text = format_events_for_display(events)
+        await update.message.reply_text(f"*Today's events:*\n{text}", parse_mode="Markdown")
+    except Exception as e:
+        await update.message.reply_text(f"Error reading calendar: {e}")
+
+
+async def cmd_add_event(update: Update, context: ContextTypes.DEFAULT_TYPE):
+    """
+    Usage: /addevent <title> | <date> | <time>
+    Examples:
+      /addevent Call with investor | 2025-04-05 | 14:00
+      /addevent Review week | 2025-04-06
+    """
+    if not context.args:
+        await update.message.reply_text(
+            "Usage: /addevent <title> | <date> | <time>\n"
+            "Example: /addevent Call with investor | 2025-04-05 | 14:00\n"
+            "Date format: YYYY-MM-DD. Time is optional (creates all-day event if omitted)."
+        )
+        return
+    raw = " ".join(context.args)
+    parts = [p.strip() for p in raw.split("|")]
+
+    if len(parts) < 2:
+        await update.message.reply_text("Please include at least a title and a date separated by |")
+        return
+
+    title = parts[0]
+    date  = parts[1]
+
+    if len(parts) >= 3:
+        time_str = parts[2]
+        start = f"{date}T{time_str}:00"
+    else:
+        start = date  # all-day
+
+    try:
+        from google_calendar import create_event, is_connected, get_google_bot_calendar_id
+        if not is_connected():
+            await update.message.reply_text("Not connected. Run /connectcalendar first.")
+            return
+        if not get_google_bot_calendar_id():
+            await update.message.reply_text("Run /setupcalendar first.")
+            return
+        event = create_event(title, start)
+        if event:
+            await update.message.reply_text(f"✓ Event added: *{title}* on {date}", parse_mode="Markdown")
+        else:
+            await update.message.reply_text("Failed to create event. Check the date format.")
+    except Exception as e:
+        await update.message.reply_text(f"Error: {e}")
+
+
+async def cmd_del_event(update: Update, context: ContextTypes.DEFAULT_TYPE):
+    if not context.args:
+        await update.message.reply_text("Usage: /delevent <event_id>")
+        return
+    event_id = context.args[0]
+    try:
+        from google_calendar import delete_event, is_connected
+        if not is_connected():
+            await update.message.reply_text("Not connected. Run /connectcalendar first.")
+            return
+        if delete_event(event_id):
+            await update.message.reply_text("✓ Event deleted from bot calendar.")
+        else:
+            await update.message.reply_text("Event not found or not in bot calendar.")
+    except Exception as e:
+        await update.message.reply_text(f"Error: {e}")
+
+
 async def handle_message(update: Update, context: ContextTypes.DEFAULT_TYPE):
     if not get_setting("chat_id"):
         set_setting("chat_id", str(update.effective_chat.id))
@@ -147,14 +292,12 @@ async def handle_message(update: Update, context: ContextTypes.DEFAULT_TYPE):
     reply, new_tasks = chat(update.message.text)
     await update.message.reply_text(reply)
 
-    # Confirm any tasks that were auto-extracted
     if new_tasks:
         lines = []
         for t in new_tasks:
             deadline_str = f" — *{t['deadline']}*" if t.get("deadline") else ""
             lines.append(f"#{t['id']} {t['description']}{deadline_str}")
-        task_msg = "📋 *Tasks saved:*\n" + "\n".join(lines)
-        await update.message.reply_text(task_msg, parse_mode="Markdown")
+        await update.message.reply_text("📋 *Tasks saved:*\n" + "\n".join(lines), parse_mode="Markdown")
 
     # Silently extract and store profile data
     try:
@@ -167,15 +310,21 @@ async def handle_message(update: Update, context: ContextTypes.DEFAULT_TYPE):
 
 
 def register_handlers(app):
-    app.add_handler(CommandHandler("start",   cmd_start))
-    app.add_handler(CommandHandler("profile", cmd_profile))
-    app.add_handler(CommandHandler("set",     cmd_set))
-    app.add_handler(CommandHandler("delete",  cmd_delete))
-    app.add_handler(CommandHandler("tasks",   cmd_tasks))
-    app.add_handler(CommandHandler("task",    cmd_task))
-    app.add_handler(CommandHandler("done",    cmd_done))
-    app.add_handler(CommandHandler("deltask", cmd_deltask))
-    app.add_handler(CommandHandler("checkin", cmd_checkin))
-    app.add_handler(CommandHandler("clear",   cmd_clear))
-    app.add_handler(CommandHandler("id",      cmd_id))
+    app.add_handler(CommandHandler("start",           cmd_start))
+    app.add_handler(CommandHandler("profile",         cmd_profile))
+    app.add_handler(CommandHandler("set",             cmd_set))
+    app.add_handler(CommandHandler("delete",          cmd_delete))
+    app.add_handler(CommandHandler("tasks",           cmd_tasks))
+    app.add_handler(CommandHandler("task",            cmd_task))
+    app.add_handler(CommandHandler("done",            cmd_done))
+    app.add_handler(CommandHandler("deltask",         cmd_deltask))
+    app.add_handler(CommandHandler("checkin",         cmd_checkin))
+    app.add_handler(CommandHandler("clear",           cmd_clear))
+    app.add_handler(CommandHandler("id",              cmd_id))
+    app.add_handler(CommandHandler("connectcalendar", cmd_connect_calendar))
+    app.add_handler(CommandHandler("authcalendar",    cmd_auth_calendar))
+    app.add_handler(CommandHandler("setupcalendar",   cmd_setup_calendar))
+    app.add_handler(CommandHandler("calendar",        cmd_calendar))
+    app.add_handler(CommandHandler("addevent",        cmd_add_event))
+    app.add_handler(CommandHandler("delevent",        cmd_del_event))
     app.add_handler(MessageHandler(filters.TEXT & ~filters.COMMAND, handle_message))
