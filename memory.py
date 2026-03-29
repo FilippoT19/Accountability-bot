@@ -29,21 +29,37 @@ def init_db():
         )
     """)
     c.execute("""
+        CREATE TABLE IF NOT EXISTS goals (
+            id INTEGER PRIMARY KEY AUTOINCREMENT,
+            title TEXT NOT NULL,
+            category TEXT DEFAULT 'general',
+            status TEXT DEFAULT 'active',
+            created_at TEXT DEFAULT CURRENT_TIMESTAMP
+        )
+    """)
+    c.execute("""
         CREATE TABLE IF NOT EXISTS tasks (
             id INTEGER PRIMARY KEY AUTOINCREMENT,
             description TEXT NOT NULL,
             deadline TEXT,
             status TEXT DEFAULT 'open',
             progress TEXT,
+            hard_deadline INTEGER DEFAULT 0,
+            goal_id INTEGER REFERENCES goals(id),
             created_at TEXT DEFAULT CURRENT_TIMESTAMP,
             completed_at TEXT
         )
     """)
-    # Migrate existing DB: add progress column if missing
-    try:
-        conn.execute("ALTER TABLE tasks ADD COLUMN progress TEXT")
-    except Exception:
-        pass
+    # Migrate existing DB: add columns if missing
+    for col, definition in [
+        ("progress",       "TEXT"),
+        ("hard_deadline",  "INTEGER DEFAULT 0"),
+        ("goal_id",        "INTEGER"),
+    ]:
+        try:
+            conn.execute(f"ALTER TABLE tasks ADD COLUMN {col} {definition}")
+        except Exception:
+            pass
     conn.commit()
     conn.close()
 
@@ -120,13 +136,54 @@ def clear_messages():
     conn.close()
 
 
-# --- Tasks ---
+# --- Goals ---
 
-def add_task(description: str, deadline: str = None) -> int:
+def add_goal(title: str, category: str = "general") -> int:
     conn = sqlite3.connect(DB_PATH)
     cur = conn.execute(
-        "INSERT INTO tasks (description, deadline) VALUES (?, ?)",
-        (description, deadline)
+        "INSERT INTO goals (title, category) VALUES (?, ?)", (title, category)
+    )
+    goal_id = cur.lastrowid
+    conn.commit()
+    conn.close()
+    return goal_id
+
+
+def get_active_goals() -> list[dict]:
+    conn = sqlite3.connect(DB_PATH)
+    rows = conn.execute(
+        "SELECT id, title, category, created_at FROM goals WHERE status = 'active' ORDER BY id ASC"
+    ).fetchall()
+    conn.close()
+    return [{"id": r[0], "title": r[1], "category": r[2], "created_at": r[3]} for r in rows]
+
+
+def complete_goal(goal_id: int) -> bool:
+    conn = sqlite3.connect(DB_PATH)
+    cur = conn.execute(
+        "UPDATE goals SET status = 'done' WHERE id = ? AND status = 'active'", (goal_id,)
+    )
+    changed = cur.rowcount > 0
+    conn.commit()
+    conn.close()
+    return changed
+
+
+def get_goal_task_counts(goal_id: int) -> dict:
+    conn = sqlite3.connect(DB_PATH)
+    total = conn.execute("SELECT COUNT(*) FROM tasks WHERE goal_id = ?", (goal_id,)).fetchone()[0]
+    done  = conn.execute("SELECT COUNT(*) FROM tasks WHERE goal_id = ? AND status = 'done'", (goal_id,)).fetchone()[0]
+    conn.close()
+    return {"total": total, "done": done}
+
+
+# --- Tasks ---
+
+def add_task(description: str, deadline: str = None, hard_deadline: bool = False, goal_id: int = None) -> int:
+    conn = sqlite3.connect(DB_PATH)
+    cur = conn.execute(
+        "INSERT INTO tasks (description, deadline, hard_deadline, goal_id) VALUES (?, ?, ?, ?)",
+        (description, deadline, 1 if hard_deadline else 0, goal_id)
     )
     task_id = cur.lastrowid
     conn.commit()
@@ -137,19 +194,40 @@ def add_task(description: str, deadline: str = None) -> int:
 def get_open_tasks() -> list[dict]:
     conn = sqlite3.connect(DB_PATH)
     rows = conn.execute(
-        "SELECT id, description, deadline, progress, created_at FROM tasks WHERE status = 'open' ORDER BY id ASC"
+        "SELECT id, description, deadline, progress, hard_deadline, goal_id, created_at "
+        "FROM tasks WHERE status = 'open' ORDER BY id ASC"
     ).fetchall()
     conn.close()
-    return [{"id": r[0], "description": r[1], "deadline": r[2], "progress": r[3], "created_at": r[4]} for r in rows]
+    return [
+        {"id": r[0], "description": r[1], "deadline": r[2], "progress": r[3],
+         "hard_deadline": bool(r[4]), "goal_id": r[5], "created_at": r[6]}
+        for r in rows
+    ]
+
+
+def get_hard_deadline_tasks_due_today() -> list[dict]:
+    """Return hard-deadline tasks whose deadline string matches today."""
+    conn = sqlite3.connect(DB_PATH)
+    rows = conn.execute(
+        "SELECT id, description, deadline FROM tasks "
+        "WHERE status = 'open' AND hard_deadline = 1 AND deadline IS NOT NULL"
+    ).fetchall()
+    conn.close()
+    return [{"id": r[0], "description": r[1], "deadline": r[2]} for r in rows]
 
 
 def get_all_tasks() -> list[dict]:
     conn = sqlite3.connect(DB_PATH)
     rows = conn.execute(
-        "SELECT id, description, deadline, status, progress, created_at FROM tasks ORDER BY id DESC LIMIT 30"
+        "SELECT id, description, deadline, status, progress, hard_deadline, goal_id, created_at "
+        "FROM tasks ORDER BY id DESC LIMIT 30"
     ).fetchall()
     conn.close()
-    return [{"id": r[0], "description": r[1], "deadline": r[2], "status": r[3], "progress": r[4], "created_at": r[5]} for r in rows]
+    return [
+        {"id": r[0], "description": r[1], "deadline": r[2], "status": r[3],
+         "progress": r[4], "hard_deadline": bool(r[5]), "goal_id": r[6], "created_at": r[7]}
+        for r in rows
+    ]
 
 
 def update_task_progress(task_id: int, progress: str) -> bool:

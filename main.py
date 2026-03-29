@@ -8,7 +8,7 @@ from apscheduler.triggers.cron import CronTrigger
 from config import TELEGRAM_BOT_TOKEN, TIMEZONE, SCHEDULE
 from memory import init_db, get_setting
 from handlers import register_handlers
-from claude_client import generate_check_in
+from claude_client import generate_check_in, check_hard_deadlines_today
 
 logging.basicConfig(
     format="%(asctime)s [%(levelname)s] %(message)s",
@@ -31,6 +31,26 @@ async def send_check_in(bot, check_in_type: str):
         logger.error(f"Failed to send {check_in_type}: {e}")
 
 
+async def send_hard_deadline_reminders(bot):
+    """
+    Runs at 08:30 daily. Checks for hard-deadline tasks due today and sends a direct alert.
+    """
+    chat_id = get_setting("chat_id")
+    if not chat_id:
+        return
+    try:
+        due_tasks = check_hard_deadlines_today()
+        if not due_tasks:
+            return
+        lines = ["⚠️ *Hard deadline tasks due TODAY:*"]
+        for t in due_tasks:
+            lines.append(f"• #{t['id']} {t['description']} — {t['deadline']}")
+        await bot.send_message(chat_id=chat_id, text="\n".join(lines), parse_mode="Markdown")
+        logger.info(f"Sent hard deadline reminder for {len(due_tasks)} task(s).")
+    except Exception as e:
+        logger.error(f"Failed to send deadline reminders: {e}")
+
+
 def setup_scheduler(scheduler, bot):
     for name in ["morning", "midday", "afternoon", "evening"]:
         s = SCHEDULE[name]
@@ -49,7 +69,15 @@ def setup_scheduler(scheduler, bot):
         id="weekly",
         replace_existing=True,
     )
-    logger.info("Scheduler ready: 08:00 / 13:00 / 17:00 / 21:00 daily, Sunday 20:00 weekly (CET)")
+    # Hard deadline reminder: 08:30 daily (after morning check-in)
+    scheduler.add_job(
+        send_hard_deadline_reminders,
+        CronTrigger(hour=8, minute=30, timezone=tz),
+        args=[bot],
+        id="deadline_reminder",
+        replace_existing=True,
+    )
+    logger.info("Scheduler ready: 08:00 / 08:30 reminders / 13:00 / 17:00 / 21:00 daily, Sunday 20:00 weekly (CET)")
 
 
 async def main():

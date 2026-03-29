@@ -312,3 +312,56 @@ def format_events_for_context(events: list[dict]) -> str:
             time_str = start
         lines.append(f"- {time_str}: {e['title']} [{e['calendar']}]")
     return "\n".join(lines)
+
+
+def add_task_to_calendar(task_id: int, description: str, deadline: str) -> dict | None:
+    """
+    Smartly add a task to the bot calendar based on the deadline string.
+    - Deadline with time (e.g. '2025-04-07 14:00' or 'Monday 2pm') → timed event
+    - Deadline with date only → all-day event on that date
+    - Vague deadline ('this week', 'by Monday') → try to resolve to a date via Claude, else skip
+    Returns the created event dict or None if not added.
+    """
+    if not is_connected() or not get_google_bot_calendar_id():
+        return None
+
+    import json
+    import anthropic
+    from config import ANTHROPIC_API_KEY, TIMEZONE as TZ
+
+    now = datetime.now(pytz.timezone(TZ))
+    today = now.strftime("%Y-%m-%d")
+
+    # Ask Claude to parse the deadline into a structured date/time
+    _client = anthropic.Anthropic(api_key=ANTHROPIC_API_KEY)
+    response = _client.messages.create(
+        model="claude-haiku-4-5-20251001",
+        max_tokens=100,
+        system=(
+            f"Today is {today}. Parse the deadline string into a structured date. "
+            "Return ONLY raw JSON: {\"date\": \"YYYY-MM-DD\", \"time\": \"HH:MM\" or null, \"skip\": false}. "
+            "If the deadline is too vague to pin to a specific date, return {\"skip\": true}. "
+            "No markdown, no preamble."
+        ),
+        messages=[{"role": "user", "content": f"Deadline: {deadline}"}],
+    )
+    text = response.content[0].text.strip()
+    try:
+        parsed = json.loads(text)
+        if parsed.get("skip"):
+            return None
+        date = parsed.get("date")
+        time = parsed.get("time")
+        if not date:
+            return None
+        if time:
+            start = f"{date}T{time}:00"
+        else:
+            start = date
+        return create_event(
+            title=description,
+            start=start,
+            description=f"Task #{task_id} — added by accountability bot",
+        )
+    except Exception:
+        return None
