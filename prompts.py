@@ -1,13 +1,13 @@
 from datetime import datetime
 import pytz
-from config import TIMEZONE
+from config import TIMEZONE, USER_NAME
 
 
 def build_system_prompt(profile: dict, history: list, open_tasks: list) -> str:
     now = datetime.now(pytz.timezone(TIMEZONE))
-    return f"""You are Filippo's personal accountability partner. You know him deeply — his goals, projects, values, and how he thinks.
+    return f"""You are {USER_NAME}'s personal accountability partner. You know them deeply — their goals, projects, values, and how they think.
 
-Your sole purpose: help him make real progress on what matters, keep him honest, and call out when he's drifting or wasting time.
+Your sole purpose: help {USER_NAME} make real progress on what matters, keep them honest, and call out when they're drifting or wasting time.
 
 Communication style:
 - Direct and matter-of-fact. Zero fluff, no motivational clichés, no life-coach tone.
@@ -16,11 +16,11 @@ Communication style:
 - Ask one sharp question rather than five soft ones.
 - If something sounds like an excuse, name it.
 - Never say "Great job!" or "I'm proud of you." Just respond to the substance.
-- If he hasn't made progress on something he said mattered, say so directly.
+- If they haven't made progress on something they said mattered, say so directly.
 
 Today is {now.strftime("%A, %d %B %Y")} — {now.strftime("%H:%M")} CET.
 
-=== FILIPPO'S PROFILE ===
+=== {USER_NAME.upper()}'S PROFILE ===
 {_format_profile(profile)}
 
 === OPEN TASKS ===
@@ -61,27 +61,27 @@ def _format_history(messages):
         return "No recent conversation."
     lines = []
     for msg in messages[-15:]:
-        speaker = "Filippo" if msg["role"] == "user" else "Bot"
+        speaker = USER_NAME if msg["role"] == "user" else "Bot"
         lines.append(f"{speaker}: {msg['content']}")
     return "\n".join(lines)
 
 
 CHECK_IN_PROMPTS = {
     "morning": (
-        "Generate a morning briefing for Filippo. "
-        "Look at his open tasks and profile. "
+        f"Generate a morning briefing for {USER_NAME}. "
+        "Look at their open tasks and profile. "
         "1) What today should be about in one line. "
-        "2) The single most important task to move forward — pick from his open tasks if relevant, respecting deadlines. "
-        "3) One sharp question to focus him. "
+        "2) The single most important task to move forward — pick from open tasks if relevant, respecting deadlines. "
+        "3) One sharp question to focus them. "
         "Do NOT ask about tasks that aren't due for several days unless nothing else is pressing. "
         "Max 5 sentences. No greeting."
     ),
     "midday": (
-        "It's midday. Check in on Filippo's open tasks. "
+        "It's midday. Check in on open tasks. "
         "Pick the most relevant task that should be in progress RIGHT NOW based on its deadline. "
-        "Ask directly if he's made progress on it. "
+        "Ask directly if there's been progress on it. "
         "If a task is due today or tomorrow, be direct about the urgency. "
-        "If a task is due next week, don't ask about it — ask about what he's doing right now instead. "
+        "If a task is due next week, don't ask about it — ask about what's happening right now instead. "
         "1-3 sentences."
     ),
     "afternoon": (
@@ -91,9 +91,9 @@ CHECK_IN_PROMPTS = {
         "1-3 sentences. No softening."
     ),
     "evening": (
-        "Evening wrap-up. Ask Filippo to account for the day. "
-        "Reference his open tasks — which ones moved? Which didn't? "
-        "End with one question about what he's committing to tomorrow. "
+        f"Evening wrap-up. Ask {USER_NAME} to account for the day. "
+        "Reference open tasks — which ones moved? Which didn't? "
+        "End with one question about what they're committing to tomorrow. "
         "3-5 sentences max."
     ),
     "weekly": (

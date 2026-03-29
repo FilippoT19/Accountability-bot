@@ -5,6 +5,7 @@ load_dotenv()
 
 TELEGRAM_BOT_TOKEN = os.getenv("TELEGRAM_BOT_TOKEN", "")
 ANTHROPIC_API_KEY  = os.getenv("ANTHROPIC_API_KEY", "")
+USER_NAME          = os.getenv("USER_NAME", "User")
 
 TIMEZONE = "Europe/Rome"
 DB_PATH  = "data/bot.db"

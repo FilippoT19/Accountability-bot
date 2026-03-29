@@ -79,13 +79,13 @@ def _extract_tasks(user_message: str) -> list[dict]:
         model=MODEL,
         max_tokens=300,
         system=(
-    "Extract actionable tasks or upcoming commitments from this message. "
-    "This includes things like appointments, interviews, deadlines, things to prepare, "
-    "people to contact, or anything the person needs to do or show up for. "
-    "Return ONLY a raw JSON array. Each item: {\"description\": str, \"deadline\": str or null}. "
-    "Deadline should be human-readable: 'Tuesday', 'by Monday', 'this week', or null. "
-    "If no tasks or commitments, return []. No markdown, no preamble."
-),
+            "Extract specific actionable tasks from this message. "
+            "A task is something the person needs to do, with an optional deadline. "
+            "Return ONLY a raw JSON array. Each item: {\"description\": str, \"deadline\": str or null}. "
+            "Deadline should be a human-readable string like 'today', 'by Monday', 'this week', or null. "
+            "Only extract clear tasks — ignore vague statements, general goals, or things already done. "
+            "If no tasks, return []. No markdown, no preamble."
+        ),
         messages=[{"role": "user", "content": user_message}],
     )
     text = response.content[0].text.strip()
