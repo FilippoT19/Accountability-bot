@@ -145,17 +145,20 @@ def _extract_tasks(user_message: str, bot_reply: str = "") -> list[dict]:
         model=MODEL,
         max_tokens=400,
         system=(
-            "Extract NEW actionable tasks from this conversation turn. "
-            "Create a task if: (1) the user commits to doing something, "
-            "or (2) the bot explicitly assigns a specific action. "
-            "Do NOT duplicate tasks in the existing list. Do NOT create tasks for vague advice. "
-            "For each task, set hard_deadline=true only if missing it has real external consequences "
-            "(exam, job interview, client meeting, legal deadline). "
-            "Self-imposed targets are hard_deadline=false. "
+            "You are a task extraction engine. Extract ALL actionable tasks from this conversation turn.\n\n"
+            "ALWAYS create a task when:\n"
+            "- The bot assigns or recommends a specific action with a deadline or timeframe\n"
+            "- The bot sets a concrete deliverable (e.g. 'build X by Wednesday', 'talk to 2 people by Friday')\n"
+            "- The user commits to doing something specific\n\n"
+            "Be aggressive: if the bot told the user to do something concrete, that is a task. "
+            "Do not wait for the user to agree. Do not skip tasks because they seem implicit.\n\n"
+            "Do NOT create tasks for: vague advice, general principles, or things already in the existing list.\n\n"
+            "hard_deadline=true only for external fixed events (exam, interview, client meeting). "
+            "Bot-assigned deadlines are hard_deadline=false.\n\n"
             f"Existing tasks (do not duplicate):\n{existing}\n\n"
             "Return ONLY a raw JSON array. Each item: "
             "{\"description\": str, \"deadline\": str or null, \"hard_deadline\": bool}. "
-            "If no new tasks, return []. No markdown, no preamble."
+            "If genuinely no tasks, return []. No markdown, no preamble."
         ),
         messages=[{"role": "user", "content": combined}],
     )
