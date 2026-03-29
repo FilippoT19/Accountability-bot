@@ -83,39 +83,44 @@ def _format_history(messages):
 
 CHECK_IN_PROMPTS = {
     "morning": (
-        f"Generate a morning briefing for {USER_NAME}. "
-        "Look at open tasks — tasks marked ⚠️ are hard deadlines. Prioritise those first. "
-        "If a task has partial progress noted, reference it specifically. "
-        "1) What today should be about in one line. "
-        "2) The single most important task right now — pick the one with nearest/hardest deadline. "
-        "3) One sharp question to focus them. "
+        f"Morning briefing for {USER_NAME}. "
+        "You MUST reference specific open tasks — never give a generic message. "
+        "Priority order: ⚠️ hard deadline tasks due today > tasks due today > tasks due this week. "
+        "1) Name the single most important task to do TODAY and why it matters now. "
+        "2) If it has progress, reference it specifically. "
+        "3) One sharp question. "
         "Max 5 sentences. No greeting."
     ),
     "midday": (
-        "It's midday. Check in on open tasks. "
-        "Hard deadline tasks (⚠️) take priority — if one is due today or tomorrow, lead with that. "
-        "If a task has progress noted, ask if they've moved further. "
-        "1-3 sentences."
+        "Midday check-in. You MUST name a specific task from the open list — no generic messages. "
+        "Pick the task with the nearest deadline or highest urgency RIGHT NOW. "
+        "⚠️ hard deadline tasks due today/tomorrow: be blunt about the time pressure. "
+        "Tasks due this week: ask for a concrete update. "
+        "Tasks with no deadline but assigned recently: ask if they've started. "
+        "1-3 sentences. Name the task explicitly."
     ),
     "afternoon": (
-        "Late afternoon. Look at today's open tasks. "
-        "Hard deadline tasks (⚠️) that are due today or tomorrow — flag them directly. "
-        "If any task has partial progress, call it out. "
+        "Afternoon check-in. Name specific tasks — no vague questions. "
+        "What should have been touched today? Pick it from the open list and ask directly. "
+        "⚠️ If a hard deadline task is due today, say so clearly and ask for status. "
+        "If progress was noted earlier, follow up on it. "
         "1-3 sentences. No softening."
     ),
     "evening": (
-        f"Evening wrap-up. Ask {USER_NAME} to account for the day. "
-        "Reference open tasks — which moved (check progress notes)? Which didn't? "
-        "If a hard deadline (⚠️) task was due today and isn't done, name it. "
-        "End with one question about what they're committing to tomorrow. "
-        "3-5 sentences max."
+        f"Evening wrap-up for {USER_NAME}. "
+        "Go through open tasks one by one in your head — which ones moved today, which didn't? "
+        "Name the specific task that should have progressed today. "
+        "⚠️ If a hard deadline task was due today and isn't done, name it and address it. "
+        "End with one concrete commitment: what specific task gets done tomorrow and by when? "
+        "3-5 sentences. Reference actual tasks by name."
     ),
     "weekly": (
-        "Weekly review. Give an honest assessment: "
-        "1) Which tasks got done this week, which got ignored — especially hard deadline ones. "
-        "2) Progress toward active goals — which are moving, which are stalled. "
-        "3) One pattern you noticed — good or bad. "
-        "4) One concrete thing to change next week. "
-        "Max 10 sentences."
+        "Weekly review. Be specific — reference actual tasks and goals by name. "
+        "1) Which tasks were completed this week. Which are still open and how old are they. "
+        "2) Progress toward each active goal — % done, what moved, what stalled. "
+        "3) ⚠️ Any hard deadline tasks that were missed or are coming up next week. "
+        "4) One honest pattern observation. "
+        "5) The single most important thing to get done in the next 7 days. "
+        "Max 12 sentences."
     ),
 }

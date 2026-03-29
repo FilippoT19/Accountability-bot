@@ -1,16 +1,67 @@
 import logging
-from telegram import Update
-from telegram.ext import ContextTypes, CommandHandler, MessageHandler, filters
+from telegram import Update, InlineKeyboardButton, InlineKeyboardMarkup
+from telegram.ext import ContextTypes, CommandHandler, MessageHandler, CallbackQueryHandler, filters
 from memory import (
     set_setting, get_setting, set_profile, get_all_profile,
     delete_profile_key, clear_messages,
     add_task, get_open_tasks, get_all_tasks, complete_task, delete_task,
     add_goal, get_active_goals, complete_goal, get_goal_task_counts,
     get_recent_messages,
+    set_task_calendar_event, get_task_calendar_event,
 )
 from claude_client import chat, generate_check_in, extract_profile_data, generate_goal_plan
 
 logger = logging.getLogger(__name__)
+
+
+def _try_add_to_calendar(task_id: int, description: str, deadline: str = None) -> str | None:
+    """Add a task to the bot calendar. Returns event_id or None."""
+    try:
+        from google_calendar import is_connected, add_task_to_calendar, get_google_bot_calendar_id
+        if not is_connected() or not get_google_bot_calendar_id():
+            return None
+        event = add_task_to_calendar(task_id, description, deadline)
+        if event and event.get("id"):
+            set_task_calendar_event(task_id, event["id"])
+            return event["id"]
+    except Exception:
+        pass
+    return None
+
+
+def _remove_calendar_keyboard(tasks: list[dict]) -> InlineKeyboardMarkup | None:
+    """Build an inline keyboard with one 'Remove from calendar' button per task that has a calendar event."""
+    buttons = []
+    for t in tasks:
+        if t.get("cal_event_id"):
+            label = t["description"][:35] + "…" if len(t["description"]) > 35 else t["description"]
+            buttons.append([InlineKeyboardButton(
+                f"🗑 Remove from calendar: {label}",
+                callback_data=f"rmcal_{t['id']}"
+            )])
+    return InlineKeyboardMarkup(buttons) if buttons else None
+
+
+async def handle_remove_calendar(update: Update, context: ContextTypes.DEFAULT_TYPE):
+    """Callback: remove a task's calendar event when the user taps the inline button."""
+    query = update.callback_query
+    await query.answer()
+    try:
+        task_id = int(query.data.split("_")[1])
+        event_id = get_task_calendar_event(task_id)
+        if event_id:
+            from google_calendar import delete_event
+            deleted = delete_event(event_id)
+            set_task_calendar_event(task_id, "")
+            if deleted:
+                await query.edit_message_reply_markup(reply_markup=None)
+                await query.message.reply_text("✓ Removed from calendar.")
+            else:
+                await query.message.reply_text("Event not found in bot calendar (may already be removed).")
+        else:
+            await query.message.reply_text("No calendar event linked to this task.")
+    except Exception as e:
+        await query.message.reply_text(f"Error: {e}")
 
 
 async def cmd_start(update: Update, context: ContextTypes.DEFAULT_TYPE):
@@ -103,10 +154,17 @@ async def cmd_task(update: Update, context: ContextTypes.DEFAULT_TYPE):
         description, deadline = raw.strip(), None
     task_id = add_task(description, deadline)
     deadline_str = f" — due *{deadline}*" if deadline else ""
+
+    cal_event_id = _try_add_to_calendar(task_id, description, deadline)
+    cal_note = " 📅 Added to calendar." if cal_event_id else ""
+
+    tasks_with_cal = [{"id": task_id, "description": description, "cal_event_id": cal_event_id}]
+    keyboard = _remove_calendar_keyboard(tasks_with_cal)
+
     await update.message.reply_text(
-        f"✓ Task #{task_id} added: {description}{deadline_str}\n"
-        f"Use /remind {task_id} to set a hard deadline reminder.",
-        parse_mode="Markdown"
+        f"✓ Task #{task_id} added: {description}{deadline_str}{cal_note}",
+        parse_mode="Markdown",
+        reply_markup=keyboard,
     )
 
 
@@ -180,22 +238,17 @@ async def cmd_goal(update: Update, context: ContextTypes.DEFAULT_TYPE):
     if not tasks:
         lines.append("(Could not generate tasks — tell me more and I'll add them manually.)")
 
-    # Auto-add tasks with deadlines to calendar
-    try:
-        from google_calendar import is_connected, add_task_to_calendar, get_google_bot_calendar_id
-        if is_connected() and get_google_bot_calendar_id():
-            cal_added = []
-            for t in tasks:
-                if t.get("deadline"):
-                    event = add_task_to_calendar(t["id"], t["description"], t["deadline"])
-                    if event:
-                        cal_added.append(t["description"])
-            if cal_added:
-                lines.append(f"\n📅 Added to calendar: {', '.join(cal_added)}")
-    except Exception:
-        pass
+    tasks_with_cal = []
+    for t in tasks:
+        cal_event_id = _try_add_to_calendar(t["id"], t["description"], t.get("deadline"))
+        tasks_with_cal.append({**t, "cal_event_id": cal_event_id})
 
-    await update.message.reply_text("\n".join(lines), parse_mode="Markdown")
+    cal_count = sum(1 for t in tasks_with_cal if t.get("cal_event_id"))
+    if cal_count:
+        lines.append(f"\n📅 {cal_count} task(s) added to calendar.")
+
+    keyboard = _remove_calendar_keyboard(tasks_with_cal)
+    await update.message.reply_text("\n".join(lines), parse_mode="Markdown", reply_markup=keyboard)
 
 
 async def cmd_goals(update: Update, context: ContextTypes.DEFAULT_TYPE):
@@ -426,28 +479,20 @@ async def handle_message(update: Update, context: ContextTypes.DEFAULT_TYPE):
 
     if new_tasks:
         lines = []
-        hard_tasks = []
+        tasks_with_cal = []
         for t in new_tasks:
             deadline_str = f" — *{t['deadline']}*" if t.get("deadline") else ""
             hard_str     = " ⚠️" if t.get("hard_deadline") else ""
             lines.append(f"#{t['id']}{hard_str} {t['description']}{deadline_str}")
-            if t.get("hard_deadline"):
-                hard_tasks.append(t["id"])
+            # Auto-add every task to calendar
+            cal_event_id = _try_add_to_calendar(t["id"], t["description"], t.get("deadline"))
+            tasks_with_cal.append({**t, "cal_event_id": cal_event_id})
 
-        msg = "📋 *Tasks saved:*\n" + "\n".join(lines)
-        if hard_tasks:
-            msg += f"\n\n⚠️ Hard deadlines detected. Use /remind <id> to confirm morning alerts."
-        await update.message.reply_text(msg, parse_mode="Markdown")
-
-        # Auto-add tasks with deadlines to calendar
-        try:
-            from google_calendar import is_connected, add_task_to_calendar, get_google_bot_calendar_id
-            if is_connected() and get_google_bot_calendar_id():
-                for t in new_tasks:
-                    if t.get("deadline"):
-                        add_task_to_calendar(t["id"], t["description"], t["deadline"])
-        except Exception:
-            pass
+        cal_count = sum(1 for t in tasks_with_cal if t.get("cal_event_id"))
+        cal_note  = f"\n📅 {cal_count} task(s) added to calendar." if cal_count else ""
+        msg = "📋 *Tasks saved:*\n" + "\n".join(lines) + cal_note
+        keyboard = _remove_calendar_keyboard(tasks_with_cal)
+        await update.message.reply_text(msg, parse_mode="Markdown", reply_markup=keyboard)
 
     # Silently extract and store profile data
     try:
@@ -482,4 +527,5 @@ def register_handlers(app):
     app.add_handler(CommandHandler("calendar",        cmd_calendar))
     app.add_handler(CommandHandler("addevent",        cmd_add_event))
     app.add_handler(CommandHandler("delevent",        cmd_del_event))
+    app.add_handler(CallbackQueryHandler(handle_remove_calendar, pattern=r"^rmcal_\d+$"))
     app.add_handler(MessageHandler(filters.TEXT & ~filters.COMMAND, handle_message))

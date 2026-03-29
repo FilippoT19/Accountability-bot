@@ -52,9 +52,10 @@ def init_db():
     """)
     # Migrate existing DB: add columns if missing
     for col, definition in [
-        ("progress",       "TEXT"),
-        ("hard_deadline",  "INTEGER DEFAULT 0"),
-        ("goal_id",        "INTEGER"),
+        ("progress",          "TEXT"),
+        ("hard_deadline",     "INTEGER DEFAULT 0"),
+        ("goal_id",           "INTEGER"),
+        ("calendar_event_id", "TEXT"),
     ]:
         try:
             conn.execute(f"ALTER TABLE tasks ADD COLUMN {col} {definition}")
@@ -228,6 +229,20 @@ def get_all_tasks() -> list[dict]:
          "progress": r[4], "hard_deadline": bool(r[5]), "goal_id": r[6], "created_at": r[7]}
         for r in rows
     ]
+
+
+def set_task_calendar_event(task_id: int, event_id: str):
+    conn = sqlite3.connect(DB_PATH)
+    conn.execute("UPDATE tasks SET calendar_event_id = ? WHERE id = ?", (event_id, task_id))
+    conn.commit()
+    conn.close()
+
+
+def get_task_calendar_event(task_id: int) -> str | None:
+    conn = sqlite3.connect(DB_PATH)
+    row = conn.execute("SELECT calendar_event_id FROM tasks WHERE id = ?", (task_id,)).fetchone()
+    conn.close()
+    return row[0] if row and row[0] else None
 
 
 def update_task_progress(task_id: int, progress: str) -> bool:
