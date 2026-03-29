@@ -27,8 +27,7 @@ from config import GOOGLE_CLIENT_ID, GOOGLE_CLIENT_SECRET, TIMEZONE
 from memory import save_google_token, get_google_token, save_google_bot_calendar_id, get_google_bot_calendar_id
 
 SCOPES = [
-    "https://www.googleapis.com/auth/calendar.readonly",
-    "https://www.googleapis.com/auth/calendar.events",
+    "https://www.googleapis.com/auth/calendar",
 ]
 
 REDIRECT_URI = "http://localhost"
